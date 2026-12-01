@@ -63,7 +63,15 @@ docker build -t the-seo-spymaster .
 docker run -p 3000:3000 -e PORT=3000 the-seo-spymaster
 ```
 
-### 3. GitHub Actions CI
+### 3. GitHub Pages (Static Frontend)
+
+`.github/workflows/pages.yml` builds the Vite bundle (`dist/` with relative `./` asset paths) and deploys it to GitHub Pages.
+
+1. In your GitHub repository, open **Settings → Pages → Build and deployment**.
+2. Set **Source** to **GitHub Actions** (do not select *Deploy from a branch*, which serves the unbuilt source `index.html` and results in a blank page).
+3. *(Optional)* To enable live URL audits on your GitHub Pages site, deploy the Node/Docker backend (for example on Cloud Run or Render) and add its origin as the repository variable `VITE_API_BASE_URL` under **Settings → Secrets and variables → Actions → Variables**. Without a backend URL, GitHub Pages still serves the full 400-point checklist ledger, official source register, guide, FAQ, and downloadable 400-point PDF checklist.
+
+### 4. GitHub Actions CI
 
 `.github/workflows/ci.yml` automatically runs TypeScript validation (`npm run lint`), unit tests (`npm test`), production build (`npm run build`), and a live production server smoke check on every push and pull request targeting `main`.
 
@@ -75,3 +83,5 @@ See `.env.example`:
 - `NODE_ENV`: `development` or `production`
 - `APP_URL`: Public URL where the app is deployed
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`: Optional explicit path to Chromium / `chrome-headless-shell`
+- `VITE_API_BASE_URL`: Optional backend API origin when serving the static frontend separately (e.g., GitHub Pages)
+- `CORS_ORIGIN`: Optional CORS origin allowlist on the backend `/api/*` endpoints (defaults to `*`)

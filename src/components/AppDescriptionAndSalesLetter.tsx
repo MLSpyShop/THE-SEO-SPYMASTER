@@ -1,4 +1,5 @@
 import { ArrowUp, Download, FileText } from 'lucide-react';
+import { CHECKLIST_PDF_HREF } from '../config.ts';
 import { APP_DESCRIPTION_PILLARS } from '../data/seoContent.ts';
 
 interface AppDescriptionAndSalesLetterProps {
@@ -72,7 +73,7 @@ export function AppDescriptionAndSalesLetter({ onFocusLauncher }: AppDescription
 
             <div className="mt-6 flex flex-col gap-2.5">
               <a
-                href="/api/checklist-pdf"
+                href={CHECKLIST_PDF_HREF}
                 download="SEO_Master_400_Point_Audit_Checklist_v1.0.0.pdf"
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-700 px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-sky-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
               >
@@ -124,7 +125,7 @@ export function AppDescriptionAndSalesLetter({ onFocusLauncher }: AppDescription
                 Audit Your URL Free Now
               </button>
               <a
-                href="/api/checklist-pdf"
+                href={CHECKLIST_PDF_HREF}
                 download="SEO_Master_400_Point_Audit_Checklist_v1.0.0.pdf"
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
               >

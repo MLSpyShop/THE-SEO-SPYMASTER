@@ -1,6 +1,7 @@
 import { FormEvent } from 'react';
-import { Search, AlertTriangle, Loader2 } from 'lucide-react';
+import { Search, AlertTriangle, Info, Loader2 } from 'lucide-react';
 import type { AuditProgressEvent } from '../audit/types';
+import { CHECKLIST_PDF_HREF } from '../config.ts';
 
 interface AuditLauncherProps {
   urlInput: string;
@@ -11,6 +12,7 @@ interface AuditLauncherProps {
   progressLogs: AuditProgressEvent[];
   latestProgress: AuditProgressEvent | null;
   errorMsg: string | null;
+  backendAvailable: boolean | null;
 }
 
 export function AuditLauncher({
@@ -22,6 +24,7 @@ export function AuditLauncher({
   progressLogs,
   latestProgress,
   errorMsg,
+  backendAvailable,
 }: AuditLauncherProps) {
   return (
     <section id="overview" className="border-b border-slate-200 bg-white">
@@ -78,7 +81,7 @@ export function AuditLauncher({
                 <span>Public HTTP/HTTPS only. Private networks blocked.</span>
                 <div className="flex items-center gap-3">
                   <a
-                    href="/api/checklist-pdf"
+                    href={CHECKLIST_PDF_HREF}
                     download="SEO_Master_400_Point_Audit_Checklist_v1.0.0.pdf"
                     className="font-medium text-slate-700 hover:text-sky-800 hover:underline whitespace-nowrap shrink-0"
                   >
@@ -96,6 +99,15 @@ export function AuditLauncher({
                 </div>
               </div>
             </form>
+
+            {backendAvailable === false && (
+              <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950">
+                <Info className="h-4 w-4 shrink-0 text-sky-700 mt-0.5" aria-hidden="true" />
+                <span>
+                  Static hosting mode active: all 400 checklist controls, official references, guide, FAQ, and the 400-Point PDF download work here; live URL probing requires the Node.js/Docker backend (or <span className="font-mono">VITE_API_BASE_URL</span>).
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

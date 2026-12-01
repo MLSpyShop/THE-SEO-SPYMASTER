@@ -7,6 +7,7 @@ import type {
   ModuleDefinition,
   SourceRef,
 } from './audit/types.ts';
+import { CHECKLIST_PDF_HREF, apiUrl } from './config.ts';
 import { AppDescriptionAndSalesLetter } from './components/AppDescriptionAndSalesLetter.tsx';
 import { AuditLauncher } from './components/AuditLauncher.tsx';
 import { EvidenceLedger } from './components/EvidenceLedger.tsx';
@@ -36,6 +37,7 @@ export default function App() {
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSourcesOpen, setIsSourcesOpen] = useState(false);
+  const [backendAvailable, setBackendAvailable] = useState<boolean | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
 
@@ -58,8 +60,20 @@ export default function App() {
     ogUrlMeta.setAttribute('content', canonicalUrl);
 
     let active = true;
-    fetch('/api/catalog')
-      .then(res => (res.ok ? res.json() : null))
+    fetch(apiUrl('/api/health'))
+      .then(async res => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return res.json();
+      })
+      .then(health => {
+        if (!active) return;
+        const isLive = Boolean(health && health.status === 'ok');
+        setBackendAvailable(isLive);
+        if (!isLive) return null;
+        return fetch(apiUrl('/api/catalog')).then(res => (res.ok ? res.json() : null));
+      })
       .then(data => {
         if (!active || !data) return;
         if (Array.isArray(data.modules)) setModules(data.modules);
@@ -67,7 +81,7 @@ export default function App() {
         if (data.sources && typeof data.sources === 'object') setSources(data.sources);
       })
       .catch(() => {
-        // Initial bundled catalog remains active if API fetch fails
+        if (active) setBackendAvailable(false);
       });
 
     return () => {
@@ -93,6 +107,13 @@ export default function App() {
       return;
     }
 
+    if (backendAvailable === false) {
+      setErrorMsg(
+        'Live URL probing requires the Node.js and Chromium audit server, which is not active on static hosting (such as GitHub Pages). Run the Node/Docker backend (or configure VITE_API_BASE_URL) to audit live websites, or download the 400-Point Checklist PDF directly.'
+      );
+      return;
+    }
+
     closeActiveStream();
     setErrorMsg(null);
     setResult(null);
@@ -100,7 +121,7 @@ export default function App() {
     setLatestProgress({ phase: 'INIT', pct: 2, message: 'Validating URL and initializing audit probes...' });
     setIsRunning(true);
 
-    const es = new EventSource(`/api/audit-stream?url=${encodeURIComponent(trimmed)}`);
+    const es = new EventSource(apiUrl(`/api/audit-stream?url=${encodeURIComponent(trimmed)}`));
     eventSourceRef.current = es;
     let settled = false;
 
@@ -185,6 +206,7 @@ export default function App() {
           progressLogs={progressLogs}
           latestProgress={latestProgress}
           errorMsg={errorMsg}
+          backendAvailable={backendAvailable}
         />
 
         {result && (
@@ -226,7 +248,7 @@ export default function App() {
           <span>The SEO Spymaster — SEO Master 400-Point Audit Checklist (v1.0.0 · LI-SEO-2026.11-RC1)</span>
           <div className="flex flex-wrap items-center gap-4">
             <a
-              href="/api/checklist-pdf"
+              href={CHECKLIST_PDF_HREF}
               download="SEO_Master_400_Point_Audit_Checklist_v1.0.0.pdf"
               className="font-medium text-sky-700 hover:text-sky-900 hover:underline"
             >

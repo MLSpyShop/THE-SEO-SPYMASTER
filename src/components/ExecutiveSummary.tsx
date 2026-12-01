@@ -1,5 +1,6 @@
 import { AlertOctagon, Download, FileCode2, FileText } from 'lucide-react';
 import type { AuditResponsePayload } from '../audit/types';
+import { apiUrl } from '../config.ts';
 
 interface ExecutiveSummaryProps {
   result: AuditResponsePayload;
@@ -46,7 +47,7 @@ export function ExecutiveSummary({ result }: ExecutiveSummaryProps) {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <a
-            href={`/api/reports/${encodeURIComponent(result.htmlFile)}`}
+            href={apiUrl(`/api/reports/${encodeURIComponent(result.htmlFile)}`)}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
@@ -55,7 +56,7 @@ export function ExecutiveSummary({ result }: ExecutiveSummaryProps) {
             Open PDF-in-HTML
           </a>
           <a
-            href={`/api/reports/${encodeURIComponent(result.pdfFile)}`}
+            href={apiUrl(`/api/reports/${encodeURIComponent(result.pdfFile)}`)}
             download={result.pdfFile}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-800 transition-colors whitespace-nowrap shrink-0"
           >
