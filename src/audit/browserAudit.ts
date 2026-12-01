@@ -105,46 +105,132 @@ export async function resolveDnsBrowser(
   return { ok: true, addresses, timestamp: nowIso() };
 }
 
-export async function browserFetchTrace(targetUrl: string): Promise<FetchTraceResult> {
+export async function browserFetchTrace(targetUrl: string, skipDirect = false): Promise<FetchTraceResult> {
+  const { result } = await browserFetchTraceInternal(targetUrl, skipDirect);
+  return result;
+}
+
+async function browserFetchTraceInternal(
+  targetUrl: string,
+  skipDirect = false
+): Promise<{ result: FetchTraceResult; viaRelay: boolean }> {
   const start = Date.now();
   // 1) Direct browser CORS fetch first (fast, zero third-party proxy)
-  try {
+  if (!skipDirect) {
+    try {
+      const res = await fetchWithTimeout(
+        targetUrl,
+        {
+          mode: 'cors',
+          credentials: 'omit',
+          redirect: 'follow',
+        },
+        4500
+      );
+      const headers: Record<string, string> = {};
+      res.headers.forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+      const body = await res.text();
+      const totalMs = Date.now() - start;
+      const finalUrl = res.url || targetUrl;
+      return {
+        viaRelay: false,
+        result: {
+          ok: res.status > 0 && res.status < 400,
+          finalUrl,
+          status: res.status,
+          hops: [{ url: finalUrl, status: res.status, headers, ttfbMs: totalMs }],
+          headers,
+          contentType: headers['content-type'] || '',
+          byteLength: new TextEncoder().encode(body).length,
+          body: body.slice(0, 1_500_000),
+          ttfbMs: totalMs,
+          totalMs,
+          timestamp: nowIso(),
+        },
+      };
+    } catch {
+      // Target omitted CORS headers; try public fetch relays in parallel
+    }
+  }
+
+  const tryJinaReader = async (): Promise<FetchTraceResult> => {
+    const isTextTarget = /\.txt($|\?)/i.test(targetUrl);
+    const relayUrl = `https://r.jina.ai/${targetUrl}`;
     const res = await fetchWithTimeout(
-      targetUrl,
+      relayUrl,
       {
-        mode: 'cors',
         credentials: 'omit',
-        redirect: 'follow',
+        headers: {
+          Accept: 'application/json',
+          'X-Return-Format': isTextTarget ? 'text' : 'html',
+        },
       },
-      4500
+      9000
     );
-    const headers: Record<string, string> = {};
-    res.headers.forEach((v, k) => {
-      headers[k.toLowerCase()] = v;
-    });
-    const body = await res.text();
+    if (!res.ok) throw new Error(`Jina HTTP ${res.status}`);
+    const json = (await res.json()) as {
+      data?: {
+        url?: string;
+        finalUrl?: string;
+        html?: string;
+        text?: string;
+        content?: string;
+        warning?: string;
+        httpStatus?: number;
+      };
+    };
+    const d = json?.data;
+    if (!d) throw new Error('Jina missing data');
+    let code = Number(d.httpStatus || 0);
+    if (!code && typeof d.warning === 'string') {
+      const m = d.warning.match(/error\s+(\d{3})/i);
+      if (m) code = Number(m[1]);
+    }
+    if (!code) code = 200;
+    const body = isTextTarget
+      ? typeof d.text === 'string'
+        ? d.text
+        : typeof d.content === 'string'
+          ? d.content
+          : typeof d.html === 'string'
+            ? d.html
+            : ''
+      : typeof d.html === 'string'
+        ? d.html
+        : typeof d.text === 'string'
+          ? d.text
+          : '';
+    if (code < 400 && !body) throw new Error('Jina empty body');
+    const inferredCt = isTextTarget
+      ? 'text/plain; charset=utf-8'
+      : /^\s*(<\?xml|<urlset|<sitemapindex)/i.test(body)
+        ? 'application/xml; charset=utf-8'
+        : /<html|<!doctype/i.test(body.slice(0, 500))
+          ? 'text/html; charset=utf-8'
+          : '';
+    const finalUrl = d.finalUrl || d.url || targetUrl;
     const totalMs = Date.now() - start;
-    const finalUrl = res.url || targetUrl;
+    const headers: Record<string, string> = inferredCt ? { 'content-type': inferredCt } : {};
     return {
-      ok: res.status > 0 && res.status < 400,
+      ok: code >= 200 && code < 400,
       finalUrl,
-      status: res.status,
-      hops: [{ url: finalUrl, status: res.status, headers, ttfbMs: totalMs }],
+      status: code,
+      hops: [{ url: finalUrl, status: code, headers, ttfbMs: totalMs }],
       headers,
-      contentType: headers['content-type'] || '',
+      contentType: inferredCt,
       byteLength: new TextEncoder().encode(body).length,
       body: body.slice(0, 1_500_000),
       ttfbMs: totalMs,
       totalMs,
       timestamp: nowIso(),
     };
-  } catch {
-    // Target omitted CORS headers; try public fetch relays in parallel
-  }
+  };
 
   const tryAllOrigins = async (): Promise<FetchTraceResult> => {
     const relayUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`;
-    const res = await fetchWithTimeout(relayUrl, { credentials: 'omit' }, 4500);
+    const res = await fetchWithTimeout(relayUrl, { credentials: 'omit' }, 6500);
     if (!res.ok) throw new Error('AllOrigins non-OK');
     const json = (await res.json()) as {
       contents?: string | null;
@@ -174,7 +260,7 @@ export async function browserFetchTrace(targetUrl: string): Promise<FetchTraceRe
 
   const tryCodeTabs = async (): Promise<FetchTraceResult> => {
     const relay2 = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`;
-    const res = await fetchWithTimeout(relay2, { credentials: 'omit' }, 4500);
+    const res = await fetchWithTimeout(relay2, { credentials: 'omit' }, 6500);
     if (res.status <= 0) throw new Error('CodeTabs empty');
     const body = await res.text();
     const ct = res.headers.get('content-type') || '';
@@ -195,19 +281,23 @@ export async function browserFetchTrace(targetUrl: string): Promise<FetchTraceRe
   };
 
   try {
-    return await Promise.any([tryAllOrigins(), tryCodeTabs()]);
+    const result = await Promise.any([tryJinaReader(), tryAllOrigins(), tryCodeTabs()]);
+    return { result, viaRelay: true };
   } catch {
     return {
-      ok: false,
-      error: 'CORS_OR_RELAY_UNAVAILABLE',
-      finalUrl: targetUrl,
-      status: 0,
-      hops: [],
-      headers: {},
-      byteLength: 0,
-      body: '',
-      totalMs: Date.now() - start,
-      timestamp: nowIso(),
+      viaRelay: true,
+      result: {
+        ok: false,
+        error: 'CORS_OR_RELAY_UNAVAILABLE',
+        finalUrl: targetUrl,
+        status: 0,
+        hops: [],
+        headers: {},
+        byteLength: 0,
+        body: '',
+        totalMs: Date.now() - start,
+        timestamp: nowIso(),
+      },
     };
   }
 }
@@ -456,7 +546,9 @@ export async function runBrowserStaticAudit(
     pct: 25,
     message: `Fetching ${normalizedUrl} in browser mode...`,
   });
-  const homepage = await browserFetchTrace(normalizedUrl);
+  const homeProbe = await browserFetchTraceInternal(normalizedUrl, false);
+  const homepage = homeProbe.result;
+  const skipDirectSameOrigin = homeProbe.viaRelay;
 
   if (homepage.status === 0 && !homepage.body) {
     throw new Error(
@@ -464,16 +556,27 @@ export async function runBrowserStaticAudit(
     );
   }
 
+  const effectiveParsedUrl = (() => {
+    try {
+      return new URL(homepage.finalUrl || normalizedUrl);
+    } catch {
+      return parsedUrl;
+    }
+  })();
+  const effectiveOrigin = effectiveParsedUrl.origin;
+  const effectiveHostname = effectiveParsedUrl.hostname;
+  const baseApex = hostname.replace(/^www\./i, '');
+
   onProgress({
     phase: 'Phase 2/4',
     pct: 38,
     message: 'Probing /robots.txt and 404 behavior...',
   });
-  const robotsUrl = `${origin}/robots.txt`;
-  const missingProbeUrl = `${origin}/.spymaster-404-probe-${Date.now().toString(36)}`;
+  const robotsUrl = `${effectiveOrigin}/robots.txt`;
+  const missingProbeUrl = `${effectiveOrigin}/.spymaster-404-probe-${Date.now().toString(36)}`;
   const [robotsRes, deleted404Probe] = await Promise.all([
-    browserFetchTrace(robotsUrl),
-    browserFetchTrace(missingProbeUrl),
+    browserFetchTrace(robotsUrl, skipDirectSameOrigin),
+    browserFetchTrace(missingProbeUrl, skipDirectSameOrigin),
   ]);
 
   const parsedRobots = robotsRes.status === 200 ? parseRobotsTxt(robotsRes.body) : null;
@@ -487,8 +590,8 @@ export async function runBrowserStaticAudit(
 
   const candidateSitemaps = new Set<string>(parsedRobots?.sitemaps || []);
   if (candidateSitemaps.size === 0) {
-    candidateSitemaps.add(`${origin}/sitemap.xml`);
-    candidateSitemaps.add(`${origin}/sitemap_index.xml`);
+    candidateSitemaps.add(`${effectiveOrigin}/sitemap.xml`);
+    candidateSitemaps.add(`${effectiveOrigin}/sitemap_index.xml`);
   }
 
   const sitemapFiles: SitemapFileInfo[] = [];
@@ -498,19 +601,26 @@ export async function runBrowserStaticAudit(
 
   for (const smUrl of [...candidateSitemaps].slice(0, 3)) {
     try {
-      const smOrigin = new URL(smUrl).hostname;
-      if (smOrigin !== hostname && !smOrigin.endsWith(`.${hostname}`)) continue;
+      const smHost = new URL(smUrl).hostname;
+      if (
+        smHost !== hostname &&
+        smHost !== effectiveHostname &&
+        smHost !== baseApex &&
+        !smHost.endsWith(`.${baseApex}`)
+      ) {
+        continue;
+      }
     } catch {
       continue;
     }
-    const smRes = await browserFetchTrace(smUrl);
+    const smRes = await browserFetchTrace(smUrl, skipDirectSameOrigin);
     sitemapUrlsScanned.push(smUrl);
     if (smRes.status === 200 && /xml|<urlset|<sitemapindex/i.test(`${smRes.contentType || ''} ${smRes.body.slice(0, 300)}`)) {
       const info = parseSitemapXmlBrowser(smRes.body, smUrl, smRes.status, smRes.byteLength);
       sitemapFiles.push(info);
       if (info.isIndex) {
         for (const childUrl of info.sampleLocs.slice(0, 2)) {
-          const childRes = await browserFetchTrace(childUrl);
+          const childRes = await browserFetchTrace(childUrl, skipDirectSameOrigin);
           if (childRes.status === 200) {
             const childInfo = parseSitemapXmlBrowser(
               childRes.body,
@@ -560,27 +670,33 @@ export async function runBrowserStaticAudit(
 
   const candidateInternal = new Set<string>();
   for (const link of homeSignals?.links || []) {
-    if (link.internal && !/\.(pdf|png|jpg|jpeg|webp|gif|svg|zip|mp4|css|js)$/i.test(link.href)) {
+    if (
+      link.internal &&
+      !/\.(pdf|png|jpg|jpeg|webp|gif|svg|zip|mp4|css|js|xml)$/i.test(link.href) &&
+      !/\/feeds\/|[?&]alt=(rss|atom)\b/i.test(link.href)
+    ) {
       candidateInternal.add(link.href);
     }
   }
   for (const loc of sitemapSampleUrls) {
     try {
-      if (new URL(loc).origin === origin) candidateInternal.add(loc);
+      const locOrigin = new URL(loc).origin;
+      if (locOrigin === origin || locOrigin === effectiveOrigin) candidateInternal.add(loc);
     } catch {
       // Ignore malformed sitemap URL
     }
   }
 
-  const sampleTargets = [...candidateInternal].filter(u => u !== normalizedUrl && u !== homepage.finalUrl).slice(0, 5);
+  const sampleTargets = [...candidateInternal].filter(u => u !== normalizedUrl && u !== homepage.finalUrl).slice(0, 3);
   for (let i = 0; i < sampleTargets.length; i++) {
     const subUrl = sampleTargets[i];
     onProgress({
       phase: 'Phase 3/4',
-      pct: Math.min(82, 58 + (i + 1) * 4),
+      pct: Math.min(82, 58 + (i + 1) * 6),
       message: `Sampling internal page ${i + 1}/${sampleTargets.length}: ${subUrl}`,
     });
-    const subRes = await browserFetchTrace(subUrl);
+    const subRes = await browserFetchTrace(subUrl, skipDirectSameOrigin);
+    if (subRes.status === 0) continue;
     const isHtml = /text\/html|application\/xhtml/i.test(subRes.contentType || '') || /<html/i.test(subRes.body.slice(0, 500));
     crawledPages.push({
       url: subUrl,
