@@ -1,0 +1,6 @@
+{
+  "name": "The SEO Spymaster",
+  "description": "Run a free 400-point technical SEO, Core Web Vitals, WCAG 2.2 accessibility, and AI search visibility audit on any URL. Download the full PDF checklist.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
