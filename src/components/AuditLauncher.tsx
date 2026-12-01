@@ -1,5 +1,5 @@
-import { FormEvent } from 'react';
-import { Search, AlertTriangle, Info, Loader2 } from 'lucide-react';
+import { FormEvent, useState } from 'react';
+import { Search, AlertTriangle, Info, Loader2, Server } from 'lucide-react';
 import type { AuditProgressEvent } from '../audit/types';
 import { CHECKLIST_PDF_HREF } from '../config.ts';
 
@@ -13,6 +13,9 @@ interface AuditLauncherProps {
   latestProgress: AuditProgressEvent | null;
   errorMsg: string | null;
   backendAvailable: boolean | null;
+  apiBase: string;
+  backendCheckError: string | null;
+  onConnectBackend: (url: string) => Promise<void>;
 }
 
 export function AuditLauncher({
@@ -25,7 +28,24 @@ export function AuditLauncher({
   latestProgress,
   errorMsg,
   backendAvailable,
+  apiBase,
+  backendCheckError,
+  onConnectBackend,
 }: AuditLauncherProps) {
+  const [showBackendForm, setShowBackendForm] = useState(false);
+  const [backendInput, setBackendInput] = useState(apiBase);
+  const [connecting, setConnecting] = useState(false);
+
+  const handleBackendSave = async (e: FormEvent) => {
+    e.preventDefault();
+    setConnecting(true);
+    try {
+      await onConnectBackend(backendInput);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
   return (
     <section id="overview" className="border-b border-slate-200 bg-white">
       <div className="mx-auto max-w-[1280px] px-6 py-8">
@@ -91,21 +111,63 @@ export function AuditLauncher({
                   <button
                     type="button"
                     disabled={isRunning}
-                    onClick={() => onRunSample('https://example.com')}
+                    onClick={() => onRunSample(backendAvailable === false ? 'https://pages.github.com/' : 'https://example.com')}
                     className="font-medium text-sky-700 hover:text-sky-900 hover:underline disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
-                    Use example.com
+                    {backendAvailable === false ? 'Use pages.github.com' : 'Use example.com'}
                   </button>
                 </div>
               </div>
             </form>
 
             {backendAvailable === false && (
-              <div className="mt-3 flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950">
-                <Info className="h-4 w-4 shrink-0 text-sky-700 mt-0.5" aria-hidden="true" />
-                <span>
-                  Static hosting mode active: all 400 checklist controls, official references, guide, FAQ, and the 400-Point PDF download work here; live URL probing requires the Node.js/Docker backend (or <span className="font-mono">VITE_API_BASE_URL</span>).
-                </span>
+              <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950">
+                <div className="flex items-start gap-2.5">
+                  <Info className="h-4 w-4 shrink-0 text-sky-700 mt-0.5" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <span>
+                      <strong>Browser Audit Mode active:</strong> DNS-over-HTTPS, robots.txt, XML sitemaps, HTML metadata, JSON-LD, analytics, and AEO/GEO checks run directly in your browser. TLS, bot User-Agent, and Chromium CWV/WCAG checks stay <span className="font-mono">NT</span> unless you connect a Node.js backend.
+                    </span>
+                    <div className="mt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowBackendForm(v => !v)}
+                        className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:text-sky-950 hover:underline"
+                      >
+                        <Server className="h-3.5 w-3.5" aria-hidden="true" />
+                        {showBackendForm ? 'Hide Backend Server Settings' : 'Connect Full Server Backend (Optional)'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {showBackendForm && (
+                  <form onSubmit={handleBackendSave} className="mt-2.5 border-t border-sky-200 pt-2.5">
+                    <label htmlFor="backend-api-url" className="block text-[11px] font-semibold text-sky-900 mb-1">
+                      Node.js Audit Server Origin (e.g. https://your-backend.run.app)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="backend-api-url"
+                        type="url"
+                        value={backendInput}
+                        onChange={e => setBackendInput(e.target.value)}
+                        placeholder="https://your-spymaster-backend.run.app"
+                        className="flex-1 min-w-0 rounded border border-sky-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-700 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={connecting}
+                        className="rounded bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {connecting ? 'Checking...' : 'Connect'}
+                      </button>
+                    </div>
+                    {backendCheckError && (
+                      <p className="mt-1 text-[11px] text-red-700 font-medium">{backendCheckError}</p>
+                    )}
+                  </form>
+                )}
               </div>
             )}
           </div>

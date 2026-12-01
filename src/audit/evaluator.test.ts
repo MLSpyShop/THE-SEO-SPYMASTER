@@ -184,3 +184,78 @@ test('evalAll400Controls never fakes NT controls as PASS and generates valid HTM
   assert.ok(html.includes('id="spymaster-audit-manifest"'));
   assert.ok(html.includes('SM-20-20'));
 });
+
+test('evalAll400Controls in browser-static mode leaves server-only probes NT without false failures', () => {
+  const htmlBody =
+    '<html lang="en"><head><title>Static Test Site</title><meta name="description" content="Sample description for test"></head><body><h1>Static Heading</h1><p>' +
+    'word '.repeat(35) +
+    '</p></body></html>';
+  const staticEvidence: AuditEvidence = {
+    meta: {
+      inputUrl: 'https://example.com',
+      normalizedUrl: 'https://example.com/',
+      hostname: 'example.com',
+      startedAt: '2026-11-30T18:00:00.000Z',
+      finishedAt: '2026-11-30T18:00:02.000Z',
+      durationMs: 2000,
+      auditMode: 'browser-static',
+    },
+    dns: { ok: true, addresses: [{ address: '93.184.216.34', family: 4 }], timestamp: '2026-11-30T18:00:01.000Z' },
+    tls: null,
+    httpVariant: null,
+    hostVariant: null,
+    homepage: {
+      ok: true,
+      finalUrl: 'https://example.com/',
+      status: 200,
+      hops: [{ url: 'https://example.com/', status: 200, headers: {}, ttfbMs: 90 }],
+      headers: {},
+      byteLength: htmlBody.length,
+      body: htmlBody,
+      totalMs: 90,
+      timestamp: '2026-11-30T18:00:01.000Z',
+    },
+    bots: {},
+    robots: {
+      url: 'https://example.com/robots.txt',
+      status: 200,
+      byteLength: 24,
+      error: null,
+      parsed: parseRobotsTxt('User-agent: *\nAllow: /\n'),
+      rawSnippet: 'User-agent: *\nAllow: /\n',
+      timestamp: '2026-11-30T18:00:01.000Z',
+    },
+    sitemaps: { urls: [], files: [], totalLocs: 0, errors: [] },
+    crawledPages: [
+      {
+        url: 'https://example.com/',
+        finalUrl: 'https://example.com/',
+        status: 200,
+        hops: [{ url: 'https://example.com/', status: 200, headers: {}, ttfbMs: 90 }],
+        headers: {},
+        ttfbMs: 90,
+        byteLength: htmlBody.length,
+        depth: 0,
+        signals: parseHtmlSignals(htmlBody, 'https://example.com/'),
+      },
+    ],
+    renderedPages: [],
+    outboundSample: [],
+    mediaSample: [],
+    pdfSample: [],
+    deleted404Probe: null,
+    platform: { cloudflare: false, blogger: false, detectedServer: null },
+  };
+
+  const evalRes = evalAll400Controls(staticEvidence);
+  const byId = new Map(evalRes.evaluations.map(e => [e.id, e.status]));
+
+  assert.equal(byId.get('SM-02-03'), 'NT'); // TLS cert chain not probed in browser
+  assert.equal(byId.get('SM-02-05'), 'NT'); // HTTP->HTTPS redirect chain not probed in browser
+  assert.equal(byId.get('SM-04-03'), 'NT'); // X-Robots-Tag header hidden by browser CORS when unexposed
+  assert.equal(byId.get('SM-04-04'), 'NT'); // X-Robots-Tag conflict check needs header visibility
+  assert.equal(byId.get('SM-07-02'), 'NT'); // Server Chromium render not executed
+  assert.equal(byId.get('SM-13-18'), 'NT'); // Content-Encoding header hidden by browser CORS when unexposed
+  assert.equal(byId.get('SM-02-01'), 'P');  // Homepage HTTP 200 passed
+  assert.equal(byId.get('SM-19-06'), 'P');  // Homepage not noindex/disallowed
+});

@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { runBrowserStaticAudit } from './audit/browserAudit.ts';
 import { MODULES, SOURCE_REGISTER, expandCatalog } from './audit/catalog.ts';
 import type {
   AuditProgressEvent,
@@ -7,7 +8,7 @@ import type {
   ModuleDefinition,
   SourceRef,
 } from './audit/types.ts';
-import { CHECKLIST_PDF_HREF, apiUrl } from './config.ts';
+import { CHECKLIST_PDF_HREF, apiUrl, readStoredApiBase, saveStoredApiBase } from './config.ts';
 import { AppDescriptionAndSalesLetter } from './components/AppDescriptionAndSalesLetter.tsx';
 import { AuditLauncher } from './components/AuditLauncher.tsx';
 import { EvidenceLedger } from './components/EvidenceLedger.tsx';
@@ -37,9 +38,47 @@ export default function App() {
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSourcesOpen, setIsSourcesOpen] = useState(false);
+
+  const [apiBase, setApiBase] = useState<string>(() => readStoredApiBase());
   const [backendAvailable, setBackendAvailable] = useState<boolean | null>(null);
+  const [backendCheckError, setBackendCheckError] = useState<string | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
+
+  const probeBackend = useCallback(async (targetBase: string): Promise<boolean> => {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(apiUrl('/api/health', targetBase), { signal: controller.signal });
+      window.clearTimeout(timer);
+      if (!res.ok) {
+        setBackendAvailable(false);
+        return false;
+      }
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setBackendAvailable(false);
+        return false;
+      }
+      const health = (await res.json()) as { status?: string };
+      const isLive = Boolean(health && health.status === 'ok');
+      setBackendAvailable(isLive);
+      if (isLive) {
+        setBackendCheckError(null);
+        const catRes = await fetch(apiUrl('/api/catalog', targetBase));
+        if (catRes.ok) {
+          const data = await catRes.json();
+          if (Array.isArray(data.modules)) setModules(data.modules);
+          if (Array.isArray(data.controls)) setCatalogControls(data.controls);
+          if (data.sources && typeof data.sources === 'object') setSources(data.sources);
+        }
+      }
+      return isLive;
+    } catch {
+      setBackendAvailable(false);
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     const canonicalUrl = window.location.origin + window.location.pathname;
@@ -59,39 +98,15 @@ export default function App() {
     }
     ogUrlMeta.setAttribute('content', canonicalUrl);
 
-    let active = true;
-    fetch(apiUrl('/api/health'))
-      .then(async res => {
-        if (!res.ok) return null;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return null;
-        return res.json();
-      })
-      .then(health => {
-        if (!active) return;
-        const isLive = Boolean(health && health.status === 'ok');
-        setBackendAvailable(isLive);
-        if (!isLive) return null;
-        return fetch(apiUrl('/api/catalog')).then(res => (res.ok ? res.json() : null));
-      })
-      .then(data => {
-        if (!active || !data) return;
-        if (Array.isArray(data.modules)) setModules(data.modules);
-        if (Array.isArray(data.controls)) setCatalogControls(data.controls);
-        if (data.sources && typeof data.sources === 'object') setSources(data.sources);
-      })
-      .catch(() => {
-        if (active) setBackendAvailable(false);
-      });
+    void probeBackend(apiBase);
 
     return () => {
-      active = false;
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
       }
     };
-  }, []);
+  }, [apiBase, probeBackend]);
 
   const closeActiveStream = () => {
     if (eventSourceRef.current) {
@@ -100,17 +115,43 @@ export default function App() {
     }
   };
 
-  const startAudit = (target: string) => {
+  const handleConnectBackend = async (nextUrl: string) => {
+    const trimmed = nextUrl.trim();
+    if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+      setBackendCheckError('Backend URL must start with http:// or https://.');
+      return;
+    }
+    setBackendCheckError(null);
+    const saved = saveStoredApiBase(trimmed);
+    setApiBase(saved);
+    const ok = await probeBackend(saved);
+    if (trimmed && !ok) {
+      setBackendCheckError('Could not reach /api/health at that URL. Verify CORS and server availability.');
+    }
+  };
+
+  const runInBrowserMode = async (target: string) => {
+    try {
+      const payload = await runBrowserStaticAudit(target, ev => {
+        setLatestProgress(ev);
+        setProgressLogs(prev => [...prev, ev]);
+      });
+      setResult(payload);
+      setSelectedModule('ALL');
+      setStatusFilter('ALL');
+      setPriorityFilter('ALL');
+      setSearchQuery('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Browser audit failed.');
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const startAudit = async (target: string) => {
     const trimmed = target.trim();
     if (!trimmed) {
       setErrorMsg('Please enter a public website URL (for example, https://example.com).');
-      return;
-    }
-
-    if (backendAvailable === false) {
-      setErrorMsg(
-        'Live URL probing requires the Node.js and Chromium audit server, which is not active on static hosting (such as GitHub Pages). Run the Node/Docker backend (or configure VITE_API_BASE_URL) to audit live websites, or download the 400-Point Checklist PDF directly.'
-      );
       return;
     }
 
@@ -121,7 +162,17 @@ export default function App() {
     setLatestProgress({ phase: 'INIT', pct: 2, message: 'Validating URL and initializing audit probes...' });
     setIsRunning(true);
 
-    const es = new EventSource(apiUrl(`/api/audit-stream?url=${encodeURIComponent(trimmed)}`));
+    let liveBackend = backendAvailable;
+    if (liveBackend === null) {
+      liveBackend = await probeBackend(apiBase);
+    }
+
+    if (!liveBackend) {
+      await runInBrowserMode(trimmed);
+      return;
+    }
+
+    const es = new EventSource(apiUrl(`/api/audit-stream?url=${encodeURIComponent(trimmed)}`, apiBase));
     eventSourceRef.current = es;
     let settled = false;
 
@@ -139,7 +190,7 @@ export default function App() {
       settled = true;
       try {
         const payload = JSON.parse((event as MessageEvent).data) as AuditResponsePayload;
-        setResult(payload);
+        setResult({ ...payload, auditMode: payload.auditMode || 'server-full' });
         setSelectedModule('ALL');
         setStatusFilter('ALL');
         setPriorityFilter('ALL');
@@ -176,12 +227,12 @@ export default function App() {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    startAudit(urlInput);
+    void startAudit(urlInput);
   };
 
   const handleRunSample = (sampleUrl: string) => {
     setUrlInput(sampleUrl);
-    startAudit(sampleUrl);
+    void startAudit(sampleUrl);
   };
 
   const handleFocusLauncher = () => {
@@ -207,11 +258,14 @@ export default function App() {
           latestProgress={latestProgress}
           errorMsg={errorMsg}
           backendAvailable={backendAvailable}
+          apiBase={apiBase}
+          backendCheckError={backendCheckError}
+          onConnectBackend={handleConnectBackend}
         />
 
         {result && (
           <>
-            <ExecutiveSummary result={result} />
+            <ExecutiveSummary result={result} apiBase={apiBase} />
             <FindingsQueue findings={result.findingsQueue} />
           </>
         )}

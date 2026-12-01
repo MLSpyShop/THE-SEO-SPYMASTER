@@ -1,5 +1,5 @@
-import { isAllowedByRobots } from './auditor.ts';
-import type { AuditEvidence, CrawledPage, HtmlSignals } from './auditor.ts';
+import type { AuditEvidence, CrawledPage, HtmlSignals } from './evidenceTypes.ts';
+import { isAllowedByRobots } from './robots.ts';
 import { computeScores, expandCatalog } from './catalog.ts';
 import type { AuditScores, ControlPriority, ControlStatus, EvaluatedControl, RemediationAdvisory } from './types.ts';
 
@@ -20,6 +20,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
   const rendered = ev.renderedPages || [];
   const homeRendered = rendered[0] || null;
   const parsedRobots = ev.robots?.parsed || null;
+  const isBrowserStatic = ev.meta.auditMode === 'browser-static';
 
   const allJsonLd = okPages.flatMap(p =>
     (p.signals.jsonLdBlocks || []).flatMap(b => {
@@ -79,7 +80,9 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       case 'SM-01-11':
         setRes(
           'P',
-          `Automated sampling plan executed: ${pages.length} crawled URLs (max 30), ${rendered.length} Chromium desktop renders, ${rendered.filter(r => r.mobile).length} mobile reflow renders.`
+          isBrowserStatic
+            ? `Browser-static sampling plan executed: ${pages.length} crawled URLs (server Chromium rendering skipped; requires Node/Chromium backend).`
+            : `Automated sampling plan executed: ${pages.length} crawled URLs (max 30), ${rendered.length} Chromium desktop renders, ${rendered.filter(r => r.mobile).length} mobile reflow renders.`
         );
         break;
       case 'SM-01-20':
@@ -135,10 +138,11 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         }
         break;
       case 'SM-02-03':
-        if (ev.tls?.ok && ev.tls.authorized) {
+        if (!ev.tls) break;
+        if (ev.tls.ok && ev.tls.authorized) {
           setRes('P', `TLS chain validated for ${ev.meta.hostname}. Issuer: ${ev.tls.issuer}, Subject: ${ev.tls.subject}.`);
         } else {
-          setRes('F', `TLS chain validation failed: ${ev.tls?.error || 'unauthorized'}.`, {
+          setRes('F', `TLS chain validation failed: ${ev.tls.error || 'unauthorized'}.`, {
             actionType: 'server_config',
             targetLayer: 'tls_edge',
             exactTargets: [ev.meta.hostname],
@@ -166,7 +170,8 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         break;
       case 'SM-02-05': {
         const hv = ev.httpVariant;
-        if (hv?.finalUrl?.startsWith('https://') && hv.hops.some(h => h.status >= 300 && h.status < 400)) {
+        if (!hv) break;
+        if (hv.finalUrl?.startsWith('https://') && hv.hops.some(h => h.status >= 300 && h.status < 400)) {
           setRes(
             'P',
             `http://${ev.meta.hostname} redirects cleanly (${hv.hops.map(h => h.status).join('->')}) to ${hv.finalUrl}.`
@@ -189,7 +194,8 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       }
       case 'SM-02-06': {
         const alt = ev.hostVariant;
-        if (!alt?.ok || !home?.finalUrl) {
+        if (!alt) break;
+        if (!alt.ok || !home?.finalUrl) {
           setRes(
             'PA',
             `Alternate host probe failed (${alt?.error || alt?.status}); verify intentional DNS/policy for www vs apex.`
@@ -219,6 +225,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         break;
       }
       case 'SM-02-07': {
+        if (!ev.httpVariant && !ev.hostVariant) break;
         const hops = [...(ev.httpVariant?.hops || []), ...(ev.hostVariant?.hops || [])].filter(
           h => h.status >= 300 && h.status < 400
         );
@@ -264,6 +271,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         break;
       }
       case 'SM-02-10': {
+        if (isBrowserStatic) break;
         const longChains = [ev.httpVariant, ev.hostVariant, ...pages].filter(x => x && x.hops && x.hops.length > 2);
         if (longChains.length > 0 && longChains[0]) {
           setRes(
@@ -351,6 +359,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       }
       case 'SM-02-14': {
         const s429 = [home, ...pages, ...Object.values(ev.bots)].filter(p => p && p.status === 429);
+        if (isBrowserStatic && s429.length === 0) break;
         if (s429.length > 0) {
           setRes('F', `HTTP 429 rate limiting triggered on ${s429.length} legitimate requests.`, {
             actionType: 'waf_config',
@@ -384,6 +393,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         }
         break;
       case 'SM-02-17': {
+        if (isBrowserStatic) break;
         const setCookieCached = pages.filter(
           p => p.headers?.['set-cookie'] && /public|max-age=[1-9]/i.test(p.headers?.['cache-control'] || '')
         );
@@ -483,7 +493,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         if (!robCheck.allowed || (gb && (gb.status >= 400 || gb.status === 0))) {
           setRes(
             'F',
-            `Googlebot blocked! robots.txt rule=${robCheck.matchedRule || 'none'}, Googlebot HTTP status=${gb?.status}.`,
+            `Googlebot blocked! robots.txt rule=${robCheck.matchedRule || 'none'}, Googlebot HTTP status=${gb?.status ?? 'not probed'}.`,
             {
               actionType: 'config_fix',
               targetLayer: 'robots_txt_and_waf',
@@ -494,8 +504,13 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
               rollbackNote: 'Restore WAF/robots rules.',
             }
           );
+        } else if (!gb) {
+          setRes(
+            'PA',
+            `/robots.txt allows Googlebot on homepage path (custom Googlebot User-Agent HTTP probe requires Node.js backend).`
+          );
         } else {
-          setRes('P', `Googlebot probe returned HTTP ${gb?.status} and /robots.txt allows homepage path.`);
+          setRes('P', `Googlebot probe returned HTTP ${gb.status} and /robots.txt allows homepage path.`);
         }
         break;
       }
@@ -509,7 +524,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         if (!robCheck.allowed || (bb && (bb.status >= 400 || bb.status === 0))) {
           setRes(
             'F',
-            `Bingbot blocked! robots.txt rule=${robCheck.matchedRule || 'none'}, Bingbot HTTP status=${bb?.status}.`,
+            `Bingbot blocked! robots.txt rule=${robCheck.matchedRule || 'none'}, Bingbot HTTP status=${bb?.status ?? 'not probed'}.`,
             {
               actionType: 'config_fix',
               targetLayer: 'robots_txt_and_waf',
@@ -519,8 +534,13 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
               rollbackNote: 'Restore WAF/robots rules.',
             }
           );
+        } else if (!bb) {
+          setRes(
+            'PA',
+            `/robots.txt allows Bingbot on homepage path (custom Bingbot User-Agent HTTP probe requires Node.js backend).`
+          );
         } else {
-          setRes('P', `Bingbot probe returned HTTP ${bb?.status} and /robots.txt allows homepage path.`);
+          setRes('P', `Bingbot probe returned HTTP ${bb.status} and /robots.txt allows homepage path.`);
         }
         break;
       }
@@ -686,6 +706,8 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
             verificationCommand: `curl -I -s ${home?.finalUrl || ev.meta.normalizedUrl} | grep -i x-robots-tag`,
             rollbackNote: 'Restore edge header rule.',
           });
+        } else if (isBrowserStatic && !pages.some(p => Boolean(p.headers?.['x-robots-tag']))) {
+          break;
         } else {
           setRes('P', `Checked X-Robots-Tag HTTP headers across ${pages.length} HTML responses (${xNoindex.length} tagged noindex).`);
         }
@@ -709,6 +731,8 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
             verificationCommand: `curl -i -s ${conflicts[0].url} | head -n 40`,
             rollbackNote: 'Restore previous header/meta.',
           });
+        } else if (isBrowserStatic && !okPages.some(p => Boolean(p.headers?.['x-robots-tag']))) {
+          break;
         } else {
           setRes('P', `No conflicts between HTTP X-Robots-Tag and HTML meta robots across ${okPages.length} pages.`);
         }
@@ -1006,6 +1030,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       case 'SM-06-20': {
         const badOut = (ev.outboundSample || []).filter(o => o.status >= 400 || o.status === 0);
         if (!ev.outboundSample.length) {
+          if (isBrowserStatic) break;
           setRes('NA', 'No outbound links sampled.');
           break;
         }
@@ -1032,6 +1057,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         setRes(home?.body ? 'P' : 'F', `Captured raw HTML pre-render (${home?.byteLength || 0} bytes).`);
         break;
       case 'SM-07-02':
+        if (isBrowserStatic) break;
         setRes(
           homeRendered?.desktop ? 'P' : 'F',
           homeRendered?.desktop
@@ -1519,6 +1545,7 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       }
       case 'SM-13-18': {
         const enc = home?.headers['content-encoding'] || '';
+        if (isBrowserStatic && !enc) break;
         setRes(
           /br|gzip|zstd/i.test(enc) ? 'P' : 'F',
           /br|gzip|zstd/i.test(enc)
@@ -1726,9 +1753,16 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
       case 'SM-18-03': {
         const oai = ev.bots?.oaiSearchBot;
         const allowed = isAllowedByRobots(parsedRobots, 'OAI-SearchBot', '/').allowed;
+        if (!oai) {
+          setRes(
+            allowed ? 'PA' : 'F',
+            `OAI-SearchBot robots.txt allowed=${allowed}${isBrowserStatic ? ' (live OAI-SearchBot User-Agent probe requires Node.js backend)' : ''}.`
+          );
+          break;
+        }
         setRes(
-          allowed && oai?.status === 200 ? 'P' : 'PA',
-          `OAI-SearchBot robots.txt allowed=${allowed}, live fetch HTTP ${oai?.status || 'err'}. (If AI search visibility is desired, ensure OAI-SearchBot is allowed.)`
+          allowed && oai.status === 200 ? 'P' : 'PA',
+          `OAI-SearchBot robots.txt allowed=${allowed}, live fetch HTTP ${oai.status}. (If AI search visibility is desired, ensure OAI-SearchBot is allowed.)`
         );
         break;
       }
@@ -1742,13 +1776,20 @@ export function evalAll400Controls(ev: AuditEvidence): EvaluationResult {
         setRes('P', 'Spymaster protocol enforced: no fabricated AI citation guarantees, no mandatory llms.txt claim.');
         break;
 
-      case 'SM-19-06':
-        if (ev.bots?.googlebot?.status === 200 && !/noindex/i.test(homeSignals?.metaRobots || '')) {
+      case 'SM-19-06': {
+        const gbOk = ev.bots?.googlebot ? ev.bots.googlebot.status === 200 : home?.status === 200;
+        const robAllowed = isAllowedByRobots(
+          parsedRobots,
+          'Googlebot',
+          new URL(home?.finalUrl || ev.meta.normalizedUrl).pathname
+        ).allowed;
+        if (gbOk && robAllowed && !/noindex/i.test(homeSignals?.metaRobots || '')) {
           setRes('P', 'Production homepage free of accidental Disallow / noindex.');
         } else {
-          setRes('F', 'Production homepage exhibits Disallow or noindex!');
+          setRes('F', 'Production homepage exhibits Disallow, non-200 response, or noindex!');
         }
         break;
+      }
       case 'SM-19-13':
       case 'SM-19-14':
         if (!ev.platform.blogger) setRes('NA', 'Target site is not hosted on Blogger.');

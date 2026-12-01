@@ -85,4 +85,6 @@ export interface AuditResponsePayload {
   findingsQueue: EvaluatedControl[];
   htmlFile: string;
   pdfFile: string;
+  auditMode?: 'server-full' | 'browser-static';
+  htmlContent?: string;
 }

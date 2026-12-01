@@ -4,8 +4,37 @@ import tls from 'node:tls';
 import * as cheerio from 'cheerio';
 import axeCore from 'axe-core';
 import { chromium } from 'playwright-core';
+import type {
+  AuditEvidence,
+  CrawledPage,
+  FetchTraceResult,
+  HtmlLinkSignal,
+  HtmlSignals,
+  ParsedRobotsGroup,
+  ParsedRobotsRule,
+  ParsedRobotsTxt,
+  RedirectHop,
+  RenderedPageResult,
+  SitemapFileInfo,
+} from './evidenceTypes.ts';
+import { isAllowedByRobots, parseRobotsTxt } from './robots.ts';
 import { assertPublicTargetHost, isPrivateOrReservedIp, normalizeInputUrl } from './ssrf.ts';
 import type { AuditProgressEvent } from './types.ts';
+
+export { isAllowedByRobots, parseRobotsTxt };
+export type {
+  AuditEvidence,
+  CrawledPage,
+  FetchTraceResult,
+  HtmlLinkSignal,
+  HtmlSignals,
+  ParsedRobotsGroup,
+  ParsedRobotsRule,
+  ParsedRobotsTxt,
+  RedirectHop,
+  RenderedPageResult,
+  SitemapFileInfo,
+};
 
 export const USER_AGENTS = {
   desktop:
@@ -35,245 +64,6 @@ export function findChromiumExecutable(): string | undefined {
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-export interface RedirectHop {
-  url: string;
-  status: number;
-  headers: Record<string, string>;
-  ttfbMs: number;
-}
-
-export interface FetchTraceResult {
-  ok: boolean;
-  error?: string;
-  finalUrl: string;
-  status: number;
-  hops: RedirectHop[];
-  headers: Record<string, string>;
-  contentType?: string;
-  byteLength: number;
-  body: string;
-  ttfbMs?: number;
-  totalMs: number;
-  timestamp: string;
-}
-
-export interface ParsedRobotsRule {
-  type: 'allow' | 'disallow' | 'crawl-delay';
-  path: string;
-}
-
-export interface ParsedRobotsGroup {
-  agents: string[];
-  rules: ParsedRobotsRule[];
-}
-
-export interface ParsedRobotsTxt {
-  groups: ParsedRobotsGroup[];
-  sitemaps: string[];
-  syntaxWarnings: string[];
-}
-
-export interface HtmlLinkSignal {
-  href: string;
-  rawHref: string;
-  internal: boolean;
-  text: string;
-  rel: string[];
-  inNav: boolean;
-}
-
-export interface HtmlSignals {
-  title: string;
-  titleCount: number;
-  metaDesc: string;
-  metaRobots: string;
-  metaGooglebot: string;
-  canonicals: string[];
-  hreflangs: Array<{ hreflang: string; href: string }>;
-  h1s: string[];
-  htmlLang: string;
-  viewport: string;
-  favicons: string[];
-  feeds: string[];
-  og: {
-    title: string;
-    description: string;
-    image: string;
-    siteName: string;
-  };
-  metaKeywordsPresent: boolean;
-  jsonLdBlocks: Array<Record<string, unknown> | Array<Record<string, unknown>>>;
-  jsonLdErrors: Array<{ index: number; error: string }>;
-  links: HtmlLinkSignal[];
-  images: Array<{
-    src: string;
-    dataSrc: string;
-    alt: string | undefined;
-    width: string;
-    height: string;
-    loading: string;
-    srcset: string;
-  }>;
-  videos: number;
-  visibleTextLength: number;
-  wordCount: number;
-  visibleTextSample: string;
-  jsVoidLinks: number;
-  brokenFragmentTargets: string[];
-  analytics: {
-    ga4Ids: string[];
-    gtmIds: string[];
-    uaIds: string[];
-    consentMode: boolean;
-    gscMeta: string;
-    bingMeta: string;
-  };
-  promptInjectionHits: string[];
-  hasCartOrCheckout: boolean;
-  hasAffiliateDisclosure: boolean;
-  pubDate: string;
-  modDate: string;
-  breadcrumbsDom: boolean;
-  paginationNext: string;
-  soft404Signals: boolean;
-}
-
-export interface CrawledPage {
-  url: string;
-  finalUrl?: string;
-  status: number;
-  error?: string | null;
-  hops: RedirectHop[];
-  headers: Record<string, string>;
-  ttfbMs: number;
-  byteLength: number;
-  depth: number;
-  signals: HtmlSignals | null;
-}
-
-export interface RenderedPageResult {
-  url: string;
-  desktop: {
-    title: string;
-    h1: string;
-    canonical: string;
-    metaRobots: string;
-    renderedTextLength: number;
-    renderedTextSample: string;
-    linksCount: number;
-    landmarks: { main: number; nav: number; header: number; footer: number };
-    skipLink: boolean;
-    smallTargets: Array<{ tag: string; text: string; w: number; h: number }>;
-    aboveFoldLazyImgs: string[];
-    imgsMissingDimensions: number;
-    totalImgs: number;
-    hiddenHeadings: number;
-    perf: {
-      ttfbMs: number | null;
-      domContentLoadedMs: number | null;
-      loadMs: number | null;
-      lcpMs: number | null;
-      cls: number;
-      longTasks: number;
-      maxLongTaskMs: number;
-      jsTransferBytes: number;
-      cssRenderBlocking: number;
-      fontCount: number;
-    };
-    axeViolations: Array<{
-      id: string;
-      impact: string | null | undefined;
-      description: string;
-      helpUrl: string;
-      nodesCount: number;
-      sampleTarget: string;
-    }>;
-    consoleErrors: string[];
-    failedRequests: Array<{ url: string; type: string; reason: string }>;
-    mixedContent: Array<{ url: string; type: string }>;
-    analyticsRequestsCount: number;
-    analyticsPageviewCount: number;
-    piiHits: string[];
-  } | null;
-  mobile: {
-    title?: string;
-    canonical?: string;
-    metaRobots?: string;
-    viewportMeta?: string;
-    renderedTextLength?: number;
-    horizontalOverflow390?: boolean;
-    horizontalOverflow320?: boolean;
-    error?: string;
-  } | null;
-  error: string | null;
-}
-
-export interface SitemapFileInfo {
-  url: string;
-  status: number;
-  byteLength: number;
-  isIndex: boolean;
-  locCount: number;
-  nonAbsoluteLocs: string[];
-  unescapedAmpersands: boolean;
-  invalidXml: boolean;
-  duplicateLocs: number;
-  sampleLocs: string[];
-}
-
-export interface AuditEvidence {
-  meta: {
-    inputUrl: string;
-    normalizedUrl: string;
-    hostname: string;
-    startedAt: string;
-    finishedAt?: string;
-    durationMs: number;
-  };
-  dns: { ok: boolean; addresses?: Array<{ address: string; family: number }>; error?: string; timestamp: string } | null;
-  tls: {
-    ok: boolean;
-    authorized: boolean;
-    subject?: string | null;
-    issuer?: string | null;
-    validFrom?: string | null;
-    validTo?: string | null;
-    daysRemaining?: number | null;
-    error?: string;
-    timestamp: string;
-  } | null;
-  httpVariant: FetchTraceResult | null;
-  hostVariant: FetchTraceResult | null;
-  homepage: FetchTraceResult | null;
-  bots: Record<string, FetchTraceResult>;
-  robots: {
-    url: string;
-    status: number;
-    byteLength: number;
-    error: string | null;
-    parsed: ParsedRobotsTxt | null;
-    rawSnippet: string;
-    timestamp: string;
-  } | null;
-  sitemaps: {
-    urls: string[];
-    files: SitemapFileInfo[];
-    totalLocs: number;
-    errors: string[];
-  };
-  crawledPages: CrawledPage[];
-  renderedPages: RenderedPageResult[];
-  outboundSample: Array<{ url: string; status: number; error: string | null }>;
-  mediaSample: Array<{ url: string; status: number; contentType: string; xRobotsTag: string }>;
-  pdfSample: Array<{ url: string; status: number; contentType: string; xRobotsTag: string }>;
-  deleted404Probe: FetchTraceResult | null;
-  platform: {
-    cloudflare: boolean;
-    blogger: boolean;
-    detectedServer: string | null;
-  };
 }
 
 export async function fetchWithTrace(
@@ -445,88 +235,7 @@ function checkTlsCertificate(hostname: string, port = 443): Promise<AuditEvidenc
   });
 }
 
-export function parseRobotsTxt(rawText: string): ParsedRobotsTxt {
-  const lines = rawText.split(/\r?\n/);
-  const groups: ParsedRobotsGroup[] = [];
-  const sitemaps: string[] = [];
-  let currentAgents: string[] = [];
-  let currentRules: ParsedRobotsRule[] = [];
-  const syntaxWarnings: string[] = [];
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx].replace(/#.*$/, '').trim();
-    if (!line) continue;
-    const colon = line.indexOf(':');
-    if (colon === -1) {
-      syntaxWarnings.push(`Line ${idx + 1}: missing ':' -> "${line.slice(0, 60)}"`);
-      continue;
-    }
-    const key = line.slice(0, colon).trim().toLowerCase();
-    const val = line.slice(colon + 1).trim();
-
-    if (key === 'user-agent') {
-      if (currentRules.length > 0 && currentAgents.length > 0) {
-        groups.push({ agents: currentAgents, rules: currentRules });
-        currentAgents = [];
-        currentRules = [];
-      }
-      currentAgents.push(val.toLowerCase());
-    } else if (key === 'allow' || key === 'disallow') {
-      if (currentAgents.length === 0) {
-        syntaxWarnings.push(`Line ${idx + 1}: ${key} before User-agent`);
-      } else {
-        currentRules.push({ type: key, path: val });
-      }
-    } else if (key === 'sitemap') {
-      sitemaps.push(val);
-    } else if (key === 'crawl-delay') {
-      currentRules.push({ type: 'crawl-delay', path: val });
-    } else {
-      syntaxWarnings.push(`Line ${idx + 1}: unrecognized directive "${key}"`);
-    }
-  }
-  if (currentAgents.length > 0) groups.push({ agents: currentAgents, rules: currentRules });
-  return { groups, sitemaps, syntaxWarnings };
-}
-
-export function isAllowedByRobots(
-  parsedRobots: ParsedRobotsTxt | null,
-  agentToken: string,
-  pathWithQuery: string
-): { allowed: boolean; matchedRule: string | null } {
-  if (!parsedRobots || !parsedRobots.groups.length) return { allowed: true, matchedRule: null };
-  const token = agentToken.toLowerCase();
-  let matchedGroup = parsedRobots.groups.find(g => g.agents.includes(token));
-  if (!matchedGroup) matchedGroup = parsedRobots.groups.find(g => g.agents.includes('*'));
-  if (!matchedGroup) return { allowed: true, matchedRule: null };
-
-  let bestRule: ParsedRobotsRule | null = null;
-  let bestLen = -1;
-  for (const r of matchedGroup.rules) {
-    if (r.type !== 'allow' && r.type !== 'disallow') continue;
-    if (r.type === 'disallow' && r.path === '') continue;
-    const regexStr =
-      '^' +
-      r.path
-        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*')
-        .replace(/\\\$$/, '$');
-    try {
-      const rx = new RegExp(regexStr);
-      if (rx.test(pathWithQuery)) {
-        const specificity = r.path.length;
-        if (specificity > bestLen || (specificity === bestLen && r.type === 'allow')) {
-          bestLen = specificity;
-          bestRule = r;
-        }
-      }
-    } catch {
-      // ignore malformed pattern
-    }
-  }
-  if (!bestRule) return { allowed: true, matchedRule: null };
-  return { allowed: bestRule.type === 'allow', matchedRule: `${bestRule.type}: ${bestRule.path}` };
-}
+// Robots parser moved to ./robots.ts and re-exported at top of module.
 
 export function parseHtmlSignals(html: string, pageUrl: string): HtmlSignals {
   const $ = cheerio.load(html || '');

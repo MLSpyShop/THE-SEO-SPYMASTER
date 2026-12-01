@@ -69,7 +69,7 @@ docker run -p 3000:3000 -e PORT=3000 the-seo-spymaster
 
 1. In your GitHub repository, open **Settings → Pages → Build and deployment**.
 2. Set **Source** to **GitHub Actions** (do not select *Deploy from a branch*, which serves the unbuilt source `index.html` and results in a blank page).
-3. *(Optional)* To enable live URL audits on your GitHub Pages site, deploy the Node/Docker backend (for example on Cloud Run or Render) and add its origin as the repository variable `VITE_API_BASE_URL` under **Settings → Secrets and variables → Actions → Variables**. Without a backend URL, GitHub Pages still serves the full 400-point checklist ledger, official source register, guide, FAQ, and downloadable 400-point PDF checklist.
+3. *(Optional)* GitHub Pages automatically runs **Browser Audit Mode** directly in the browser (DNS-over-HTTPS, `robots.txt`, XML sitemaps, HTML metadata, JSON-LD, analytics, and AEO/GEO checks, plus printable HTML and JSON exports). To upgrade GitHub Pages to full TLS socket, bot User-Agent, headless Chromium CWV/WCAG, and PDF generation, deploy the Node/Docker backend (for example on Cloud Run or Render) and either set `VITE_API_BASE_URL` under **Settings → Secrets and variables → Actions → Variables** or paste the backend URL in the UI's **Connect Full Server Backend** setting.
 
 ### 4. GitHub Actions CI
 
